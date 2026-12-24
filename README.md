@@ -131,6 +131,7 @@ GitHub changes do **not** install themselves on the Cerbo GX.
 ## Related Victron integrations
 
 - **[BTHome BLE sensors → Victron Virtual Temperature Sensor](integrations/bthome-sensors/)** — read unencrypted BTHome v2 temperature/humidity sensors directly on a GX device through BlueZ + Node-RED and expose them as native Venus OS temperature devices.
+- **[Huawei LUNA2000 → Victron Virtual Battery (display only)](integrations/luna2000-display/README_RO.md)** — show LUNA2000 SOC, power and voltage from Home Assistant on the GX device, without control or BMS limits.
 
 ## Project scope
 

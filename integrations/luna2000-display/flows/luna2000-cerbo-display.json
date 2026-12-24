@@ -1,0 +1,132 @@
+[
+  {
+    "id": "luna-display-tab",
+    "type": "tab",
+    "label": "LUNA2000 → Cerbo (doar afișare)",
+    "disabled": false,
+    "info": "Citește LUNA2000 din Home Assistant și o arată pe Cerbo ca baterie virtuală. Nu comandă nimic.",
+    "env": [
+      {
+        "name": "LUNA_HA_URL",
+        "value": "http://HOME_ASSISTANT_IP:8123",
+        "type": "str"
+      },
+      {
+        "name": "LUNA_HA_TOKEN",
+        "value": "",
+        "type": "cred"
+      }
+    ]
+  },
+  {
+    "id": "luna-display-tick",
+    "type": "inject",
+    "z": "luna-display-tab",
+    "name": "La 30 s",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "30",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 120,
+    "y": 120,
+    "wires": [
+      [
+        "luna-display-request"
+      ]
+    ]
+  },
+  {
+    "id": "luna-display-request",
+    "type": "function",
+    "z": "luna-display-tab",
+    "name": "Pregătește citirea din HA",
+    "func": "// Citeste LUNA2000 din Home Assistant (doar GET). Nu scrie nimic in HA, Huawei sau Victron.\nconst ENTITIES = {\n    soc: 'sensor.batteries_state_of_capacity_2',\n    power: 'sensor.battery_2_charge_discharge_power',   // + = incarcare, - = descarcare\n    voltage: 'sensor.battery_2_bus_voltage'\n};\nconst OFFLINE_AFTER_MS = 3 * 60 * 1000;\n\nconst now = Date.now();\nconst lastGood = Number(flow.get('luna_last_good')) || 0;\n// Fara date bune de 3 minute: scoatem dispozitivul de pe Cerbo, ca sa nu ramana valori vechi.\nconst offline = (now - lastGood > OFFLINE_AFTER_MS) ? { connected: false } : null;\n\nconst url = String(env.get('LUNA_HA_URL') || '').trim().replace(/\\/+$/, '');\nconst token = String(env.get('LUNA_HA_TOKEN') || '').trim();\nif (!/^https?:\\/\\//.test(url) || url.includes('HOME_ASSISTANT_IP') || !token) {\n    node.status({ fill: 'yellow', shape: 'ring', text: 'Completeaza LUNA_HA_URL si LUNA_HA_TOKEN' });\n    return [null, offline];\n}\n\nconst requests = Object.entries(ENTITIES).map(([role, id]) => ({\n    luna: { cycle: now, role, id, expected: Object.keys(ENTITIES).length },\n    method: 'GET',\n    url: url + '/api/states/' + id,\n    headers: { Authorization: 'Bearer ' + token },\n    requestTimeout: 10000\n}));\nnode.status({ fill: offline ? 'red' : 'green', shape: 'dot', text: offline ? 'LUNA offline' : 'citire la 30 s' });\nreturn [requests, offline];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 330,
+    "y": 120,
+    "wires": [
+      [
+        "luna-display-http"
+      ],
+      [
+        "luna-display-battery"
+      ]
+    ]
+  },
+  {
+    "id": "luna-display-http",
+    "type": "http request",
+    "z": "luna-display-tab",
+    "name": "HA (doar GET)",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 560,
+    "y": 100,
+    "wires": [
+      [
+        "luna-display-collect"
+      ]
+    ]
+  },
+  {
+    "id": "luna-display-collect",
+    "type": "function",
+    "z": "luna-display-tab",
+    "name": "Verifică și convertește",
+    "func": "// Aduna cele 3 raspunsuri ale unui ciclu, le verifica si le trimite bateriei virtuale.\n// NU trimite niciodata /Info/* (limite BMS): asa bateria nu poate fi folosita de DVCC.\nconst MAX_AGE_MS = 6 * 60 * 60 * 1000;   // nicio schimbare in 6 ore = date blocate\n\nconst meta = msg.luna;\nif (!meta) return null;\nlet c = context.get('cycle');\nif (!c || meta.cycle > c.id) c = { id: meta.cycle, got: {} };\nif (meta.cycle < c.id) return null;      // raspuns intarziat din ciclul anterior\nc.got[meta.role] = { status: msg.statusCode, body: msg.payload };\ncontext.set('cycle', c);\nif (Object.keys(c.got).length < meta.expected) return null;\n\nfunction bad(text) {\n    node.status({ fill: 'red', shape: 'ring', text });\n    return null;\n}\nfunction read(role, factors) {\n    const r = c.got[role], e = r && r.body;\n    if (!r || r.status !== 200 || !e || typeof e !== 'object') return { error: role + ': HTTP ' + (r && r.status) };\n    const raw = e.state;\n    if (raw === null || raw === undefined || String(raw).trim() === '' || !Number.isFinite(Number(raw)))\n        return { error: role + ': ' + raw };\n    const unit = String((e.attributes || {}).unit_of_measurement || '').trim();\n    if (!(unit in factors)) return { error: role + ': unitate ' + (unit || 'lipsa') };\n    return { value: Number(raw) * factors[unit], ts: Date.parse(e.last_updated || '') };\n}\n\nconst soc = read('soc', { '%': 1 });\nconst power = read('power', { W: 1, kW: 1000 });\nconst voltage = read('voltage', { V: 1 });\nfor (const x of [soc, power, voltage]) if (x.error) return bad(x.error);\nif (soc.value < 0 || soc.value > 100) return bad('soc in afara 0-100');\nif (Math.abs(power.value) > 20000) return bad('putere imposibila');\nif (voltage.value <= 0 || voltage.value > 1100) return bad('tensiune imposibila');\nconst newest = Math.max(...[soc.ts, power.ts, voltage.ts].filter(Number.isFinite));\nif (!(Date.now() - newest <= MAX_AGE_MS)) return bad('date blocate de peste 6 ore');\n\nflow.set('luna_last_good', Date.now());\nconst p = Math.round(power.value);\nconst values = {\n    '/Soc': soc.value,\n    '/Dc/0/Power': p,\n    '/Dc/0/Voltage': Number(voltage.value.toFixed(1)),\n    '/Dc/0/Current': Number((p / voltage.value).toFixed(2)),\n    '/System/NrOfCellsPerBattery': null   // implicit 16, fals pentru LUNA\n};\nnode.status({ fill: 'green', shape: 'dot', text: soc.value + '% | ' + p + ' W | ' + values['/Dc/0/Voltage'] + ' V' });\n// Intai valorile, apoi prezenta: dispozitivul apare pe Cerbo doar cu date reale.\nreturn [[{ payload: values }, { connected: true }]];",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 780,
+    "y": 100,
+    "wires": [
+      [
+        "luna-display-battery"
+      ]
+    ]
+  },
+  {
+    "id": "luna-display-battery",
+    "type": "victron-virtual",
+    "z": "luna-display-tab",
+    "name": "LUNA2000 (Huawei)",
+    "outputs": 1,
+    "device": "battery",
+    "default_values": false,
+    "battery_capacity": null,
+    "include_battery_temperature": false,
+    "battery_voltage_preset": "custom",
+    "battery_voltage_custom": null,
+    "start_disconnected": true,
+    "x": 1010,
+    "y": 120,
+    "wires": [
+      []
+    ]
+  }
+]

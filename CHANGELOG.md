@@ -4,6 +4,7 @@ Toate modificarile notabile ale proiectului sunt documentate aici.
 
 ## Unreleased — public-release preparation
 
+- Added `integrations/luna2000-display`: display-only Node-RED flow that shows a Huawei LUNA2000 on the GX device as a virtual battery.
 - Added public Home Assistant + Solcast setup documentation with exact v2.8.5 entity mappings, units, P10/P50/P90 semantics, freshness limits and REST authentication.
 - Documented the three reference daily-PV entities and four cumulative energy counters, including how other installations should replace them.
 - Rewrote README/operations text to remove stale v2.8.4 instructions and clarify current FORCE behaviour.
